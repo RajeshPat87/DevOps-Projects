@@ -5,20 +5,18 @@ resource "aws_vpc" "main" {
   enable_dns_hostnames = true
   enable_dns_support   = true
 
-  tags = {
-    Name        = "${var.environment}-vpc"
-    Environment = var.environment
-  }
+  tags = merge(var.tags, {
+    Name = "${var.name_prefix}-vpc"
+  })
 }
 
 # Internet Gateway
 resource "aws_internet_gateway" "main" {
   vpc_id = aws_vpc.main.id
 
-  tags = {
-    Name        = "${var.environment}-igw"
-    Environment = var.environment
-  }
+  tags = merge(var.tags, {
+    Name = "${var.name_prefix}-igw"
+  })
 }
 
 # Public Subnets
@@ -30,10 +28,9 @@ resource "aws_subnet" "public" {
 
   map_public_ip_on_launch = true
 
-  tags = {
-    Name        = "${var.environment}-public-subnet-${count.index + 1}"
-    Environment = var.environment
-  }
+  tags = merge(var.tags, {
+    Name = "${var.name_prefix}-public-subnet-${count.index + 1}"
+  })
 }
 
 # Private Subnets
@@ -43,10 +40,9 @@ resource "aws_subnet" "private" {
   cidr_block        = var.private_subnets[count.index]
   availability_zone = var.azs[count.index]
 
-  tags = {
-    Name        = "${var.environment}-private-subnet-${count.index + 1}"
-    Environment = var.environment
-  }
+  tags = merge(var.tags, {
+    Name = "${var.name_prefix}-private-subnet-${count.index + 1}"
+  })
 }
 
 # Elastic IP for NAT Gateway
@@ -54,10 +50,9 @@ resource "aws_eip" "nat" {
   count = length(var.public_subnets)
   vpc   = true
 
-  tags = {
-    Name        = "${var.environment}-nat-eip-${count.index + 1}"
-    Environment = var.environment
-  }
+  tags = merge(var.tags, {
+    Name = "${var.name_prefix}-nat-eip-${count.index + 1}"
+  })
 }
 
 # NAT Gateway
@@ -66,10 +61,9 @@ resource "aws_nat_gateway" "main" {
   allocation_id = aws_eip.nat[count.index].id
   subnet_id     = aws_subnet.public[count.index].id
 
-  tags = {
-    Name        = "${var.environment}-nat-${count.index + 1}"
-    Environment = var.environment
-  }
+  tags = merge(var.tags, {
+    Name = "${var.name_prefix}-nat-${count.index + 1}"
+  })
 }
 
 # Public Route Table
@@ -81,10 +75,9 @@ resource "aws_route_table" "public" {
     gateway_id = aws_internet_gateway.main.id
   }
 
-  tags = {
-    Name        = "${var.environment}-public-rt"
-    Environment = var.environment
-  }
+  tags = merge(var.tags, {
+    Name = "${var.name_prefix}-public-rt"
+  })
 }
 
 # Private Route Tables
@@ -97,10 +90,9 @@ resource "aws_route_table" "private" {
     nat_gateway_id = aws_nat_gateway.main[count.index].id
   }
 
-  tags = {
-    Name        = "${var.environment}-private-rt-${count.index + 1}"
-    Environment = var.environment
-  }
+  tags = merge(var.tags, {
+    Name = "${var.name_prefix}-private-rt-${count.index + 1}"
+  })
 }
 
 # Route Table Associations
@@ -126,17 +118,15 @@ resource "aws_flow_log" "main" {
 
 # CloudWatch Log Group for VPC Flow Logs
 resource "aws_cloudwatch_log_group" "flow_log" {
-  name              = "/aws/vpc/${var.environment}-flow-logs"
+  name              = "/aws/vpc/${var.name_prefix}-flow-logs"
   retention_in_days = 30
 
-  tags = {
-    Environment = var.environment
-  }
+  tags = var.tags
 }
 
 # IAM Role for VPC Flow Logs
 resource "aws_iam_role" "flow_log" {
-  name = "${var.environment}-vpc-flow-log-role"
+  name = "${var.name_prefix}-vpc-flow-log-role"
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -154,7 +144,7 @@ resource "aws_iam_role" "flow_log" {
 
 # IAM Role Policy for VPC Flow Logs
 resource "aws_iam_role_policy" "flow_log" {
-  name = "${var.environment}-vpc-flow-log-policy"
+  name = "${var.name_prefix}-vpc-flow-log-policy"
   role = aws_iam_role.flow_log.id
 
   policy = jsonencode({

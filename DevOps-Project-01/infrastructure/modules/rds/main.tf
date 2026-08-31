@@ -1,17 +1,16 @@
 # RDS Module
 
 resource "aws_db_subnet_group" "main" {
-  name       = "${var.environment}-db-subnet-group"
+  name       = "${var.name_prefix}-db-subnet-group"
   subnet_ids = var.subnet_ids
 
-  tags = {
-    Name        = "${var.environment}-db-subnet-group"
-    Environment = var.environment
-  }
+  tags = merge(var.tags, {
+    Name = "${var.name_prefix}-db-subnet-group"
+  })
 }
 
 resource "aws_db_instance" "main" {
-  identifier = "${var.environment}-database"
+  identifier = "${var.name_prefix}-db"
 
   engine         = "mysql"
   engine_version = "8.0"
@@ -30,16 +29,15 @@ resource "aws_db_instance" "main" {
   vpc_security_group_ids = var.security_group_ids
 
   backup_retention_period = 7
-  backup_window          = "03:00-04:00"
-  maintenance_window     = "sun:04:00-sun:05:00"
+  backup_window           = "03:00-04:00"
+  maintenance_window      = "sun:04:00-sun:05:00"
 
   skip_final_snapshot       = true
-  final_snapshot_identifier = "${var.environment}-db-final-snapshot"
+  final_snapshot_identifier = "${var.name_prefix}-db-final-snapshot"
 
   deletion_protection = false
 
-  tags = {
-    Name        = "${var.environment}-database"
-    Environment = var.environment
-  }
+  tags = merge(var.tags, {
+    Name = "${var.name_prefix}-db"
+  })
 }
