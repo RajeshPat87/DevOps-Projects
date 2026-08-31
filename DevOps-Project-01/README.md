@@ -465,6 +465,33 @@ echo "$NAME_PREFIX"     # javaapp-dev   (override with PROJECT_NAME= / ENVIRONME
 
 ## VPC and Networking
 
+### 0. The address plan — which subnet belongs to which VPC
+
+This project uses **one VPC**. Every subnet, gateway, security group, RDS subnet group and ALB below
+lives inside that single VPC, and every subnet CIDR is carved out of the VPC CIDR:
+
+| Resource | Name tag | CIDR | AZ | Parent VPC |
+|---|---|---|---|---|
+| VPC | `javaapp-dev-vpc` | `192.168.0.0/16` | — | — |
+| Public subnet 1 | `javaapp-dev-public-subnet-1` | `192.168.1.0/24` | `us-east-1a` | `javaapp-dev-vpc` |
+| Public subnet 2 | `javaapp-dev-public-subnet-2` | `192.168.2.0/24` | `us-east-1b` | `javaapp-dev-vpc` |
+| Private subnet 1 | `javaapp-dev-private-subnet-1` | `192.168.3.0/24` | `us-east-1a` | `javaapp-dev-vpc` |
+| Private subnet 2 | `javaapp-dev-private-subnet-2` | `192.168.4.0/24` | `us-east-1b` | `javaapp-dev-vpc` |
+
+Two rules that the rest of this section depends on:
+
+1. **A subnet is only ever attached to a VPC through the `--vpc-id` flag on `create-subnet`.** There
+   is no implicit or default association — if you omit it, the call fails; if you pass the wrong ID,
+   the subnet is silently created in the wrong VPC and the ALB and RDS steps later fail with
+   confusing "subnets are not in the same VPC" errors.
+2. **A subnet CIDR must be a subset of its VPC CIDR.** `192.168.1.0/24` is valid inside a
+   `192.168.0.0/16` VPC. The same CIDR inside a `172.32.0.0/16` VPC is rejected with
+   `InvalidSubnet.Range`. If you create a second VPC on a different CIDR, its subnets must be carved
+   from *that* VPC's range.
+
+The same values are in Terraform (`infrastructure/variables.tf`: `vpc_cidr`, `public_subnets`,
+`private_subnets`, `availability_zones`), so both paths produce the identical layout.
+
 ### 1. VPC Creation
 
 Tag the VPC with its standard name — every later lookup finds it by that tag, so no ID needs to be
@@ -479,15 +506,44 @@ aws ec2 create-vpc \
 {Key=Environment,Value=${ENVIRONMENT}}]"
 ```
 
+The response contains `Vpc.VpcId` (for example `vpc-ecb194e7`). **Do not copy that ID into the next
+command by hand** — the `Name` tag you just set is what `vpc_id` resolves, so the ID stays out of
+your shell history:
+
+```bash
+vpc_id          # vpc-ecb194e7   (looks up tag:Name = javaapp-dev-vpc)
+```
+
+> **If you already created VPCs by hand** — for instance a `PrimaryVPC` on `192.168.0.0/16` and a
+> `SecondaryVPC` on `172.32.0.0/16` while experimenting — note that `vpc_id` finds **only** the VPC
+> tagged `javaapp-dev-vpc`. Those extra VPCs are not wired into anything and their CIDRs may collide
+> with this project's range. List what exists and delete the strays (a VPC only deletes once its
+> subnets and gateways are gone):
+>
+> ```bash
+> aws ec2 describe-vpcs \
+>     --query 'Vpcs[].{VPC:VpcId,CIDR:CidrBlock,Name:Tags[?Key==`Name`]|[0].Value}' --output table
+>
+> aws ec2 delete-vpc --vpc-id vpc-ddc968f8       # e.g. the unused SecondaryVPC
+> ```
+
 ### 2. Subnet Configuration
 
-An ALB requires two subnets in **two different AZs** — Floci enforces that validation.
+Every subnet below is created **inside the VPC resolved on the first line** — `$VPC_ID` is passed to
+each `create-subnet` call via `--vpc-id`, which is the association itself. An ALB additionally
+requires two subnets in **two different AZs**, in the same VPC as the ALB — Floci enforces that
+validation.
 
 ```bash
 VPC_ID=$(vpc_id)        # tag lookup, not a pasted vpc-xxxxxxxx
+                        # -> the one VPC every subnet below is attached to
 
 create_subnet() {       # create_subnet <public|private> <index> <cidr> <az>
-  aws ec2 create-subnet --vpc-id "$VPC_ID" --cidr-block "$3" --availability-zone "$4" \
+  # --vpc-id is the association: it puts this subnet in the project VPC, and the
+  # CIDR passed as $3 must fall inside that VPC's 192.168.0.0/16 range.
+  aws ec2 create-subnet \
+    --vpc-id "$VPC_ID" \
+    --cidr-block "$3" --availability-zone "$4" \
     --tag-specifications "ResourceType=subnet,Tags=[\
 {Key=Name,Value=${NAME_PREFIX}-$1-subnet-$2},\
 {Key=Tier,Value=$1},\
@@ -496,28 +552,49 @@ create_subnet() {       # create_subnet <public|private> <index> <cidr> <az>
     --query 'Subnet.SubnetId' --output text
 }
 
-create_subnet public  1 192.168.1.0/24 us-east-1a
-create_subnet public  2 192.168.2.0/24 us-east-1b
-create_subnet private 1 192.168.3.0/24 us-east-1a
-create_subnet private 2 192.168.4.0/24 us-east-1b
+# tier     idx  CIDR (inside 192.168.0.0/16)  AZ           purpose
+create_subnet public  1 192.168.1.0/24 us-east-1a   # ALB + NAT gateway
+create_subnet public  2 192.168.2.0/24 us-east-1b   # ALB second AZ (required)
+create_subnet private 1 192.168.3.0/24 us-east-1a   # app instances + RDS
+create_subnet private 2 192.168.4.0/24 us-east-1b   # app instances + RDS second AZ
 ```
+
+Confirm all four landed in the right VPC before moving on — this one command catches a wrong
+`--vpc-id` immediately, instead of at the ALB step twenty minutes later:
+
+```bash
+aws ec2 describe-subnets --filters "Name=vpc-id,Values=$VPC_ID" \
+    --query 'sort_by(Subnets,&CidrBlock)[].{Subnet:SubnetId,CIDR:CidrBlock,AZ:AvailabilityZone,VPC:VpcId,Name:Tags[?Key==`Name`]|[0].Value}' \
+    --output table
+```
+
+Expect exactly four rows, all showing the same `VPC` value as `$VPC_ID`. If a subnet is missing, it
+was created in a different VPC — delete it (`aws ec2 delete-subnet --subnet-id subnet-xxx`) and
+re-run that one `create_subnet` line.
 
 Later steps ask for them by name rather than holding on to the returned IDs:
 
 ```bash
-subnet_ids public          # subnet-aaa subnet-bbb
+subnet_ids public          # subnet-aaa subnet-bbb   (both in javaapp-dev-vpc)
 subnet_id  private 1       # subnet-ccc
 ```
 
 ### 3. Gateway Setup
 
+The IGW attaches to the VPC; the NAT gateway sits **in a public subnet of that same VPC** and gives
+the private subnets their outbound path.
+
 ```bash
 IGW_ID=$(aws ec2 create-internet-gateway \
     --tag-specifications "ResourceType=internet-gateway,Tags=[{Key=Name,Value=${NAME_PREFIX}-igw}]" \
     --query 'InternetGateway.InternetGatewayId' --output text)
+
+# Attach the IGW to the project VPC — an IGW belongs to exactly one VPC at a time
 aws ec2 attach-internet-gateway --vpc-id "$(vpc_id)" --internet-gateway-id "$IGW_ID"
 
 EIP_ID=$(aws ec2 allocate-address --domain vpc --query AllocationId --output text)
+
+# The NAT gateway lives in public subnet 1 (192.168.1.0/24, us-east-1a) of that VPC
 aws ec2 create-nat-gateway \
     --subnet-id "$(subnet_id public 1)" \
     --allocation-id "$EIP_ID" \
@@ -527,6 +604,7 @@ aws ec2 create-nat-gateway \
 > **Floci note:** IGWs, NAT gateways, route tables and Transit Gateways are recorded as resources so
 > your Terraform and scripts run end-to-end, but Floci does not enforce packet-level routing between
 > them. Containers reach the network through the Docker bridge regardless of subnet placement.
+
 
 ## Security Configuration
 
@@ -595,9 +673,22 @@ aws iam put-role-policy --role-name "${NAME_PREFIX}-app-role" --policy-name s3-a
 
 Floci starts a **real MySQL 8.0.36 container** for this instance.
 
+The database belongs in the **private** subnets of the project VPC, so it is placed through a DB
+subnet group rather than a `--vpc-id` flag — that group is what ties the instance to the VPC. Both
+subnets must be in the same VPC and in different AZs:
+
+```bash
+aws rds create-db-subnet-group \
+    --db-subnet-group-name "${NAME_PREFIX}-db-subnet-group" \
+    --db-subnet-group-description "Private subnets of ${NAME_PREFIX}-vpc" \
+    --subnet-ids $(subnet_ids private)      # javaapp-dev-private-subnet-1 and -2
+```
+
 ```bash
 aws rds create-db-instance \
     --db-instance-identifier "${NAME_PREFIX}-db" \
+    --db-subnet-group-name "${NAME_PREFIX}-db-subnet-group" \
+    --vpc-security-group-ids "$(sg_id db)" \
     --db-instance-class db.t3.micro \
     --engine mysql \
     --master-username "${DB_USER:-admin}" \
@@ -828,7 +919,12 @@ docker push localhost:5100/javaapp:latest
 
 ### 1. Load Balancer and Target Group
 
+The ALB has no `--vpc-id` flag: it derives its VPC from the subnets you give it. Those must be the
+two **public** subnets of the project VPC, in two AZs — and the target group's `--vpc-id` must be
+that same VPC, or registration fails.
+
 ```bash
+# Subnets -> javaapp-dev-public-subnet-1 (us-east-1a) + -2 (us-east-1b), both in javaapp-dev-vpc
 aws elbv2 create-load-balancer \
     --name "${NAME_PREFIX}-alb" \
     --subnets $(subnet_ids public) \
@@ -836,6 +932,7 @@ aws elbv2 create-load-balancer \
     --tags "Key=Name,Value=${NAME_PREFIX}-alb" "Key=Project,Value=${PROJECT_NAME}" \
     --query 'LoadBalancers[0].LoadBalancerArn' --output text
 
+# Same VPC as the subnets above — targets can only be registered from within it
 aws elbv2 create-target-group \
     --name "${NAME_PREFIX}-tg" --protocol HTTP --port 8080 \
     --vpc-id "$(vpc_id)" \
@@ -1236,12 +1333,29 @@ docker logs floci-ec2-$INSTANCE_ID
 docker exec -it floci-ec2-$INSTANCE_ID bash
 ```
 
-## 6. Terraform errors about credentials or account ID
+## 6. Subnet / VPC association errors
+
+| Error | Cause | Fix |
+|---|---|---|
+| `InvalidSubnet.Range: The CIDR '192.168.1.0/24' is invalid` | The subnet CIDR is not inside the VPC's CIDR — usually a subnet aimed at the wrong VPC (e.g. a `172.32.0.0/16` VPC) | Pass the right `--vpc-id`, or carve the CIDR from that VPC's range |
+| `ValidationError: ... subnets are not in the same VPC` (ALB) | The two public subnets were created in different VPCs | `describe-subnets` grouped by `VpcId`, delete the stray, re-create it with the correct `--vpc-id` |
+| `not found: vpc javaapp-dev-vpc` from `vpc_id` | The VPC exists but is tagged something else (`PrimaryVPC`, `SecondaryVPC`, …) | Re-tag it: `aws ec2 create-tags --resources vpc-xxx --tags Key=Name,Value=${NAME_PREFIX}-vpc` |
+| `DependencyViolation` on `delete-vpc` | Subnets, IGWs or NAT gateways still attached | Delete children first — subnets, detach/delete IGW, delete NAT gateway |
+
+Which subnet sits in which VPC, in one command:
+
+```bash
+aws ec2 describe-subnets \
+    --query 'sort_by(Subnets,&VpcId)[].{VPC:VpcId,Subnet:SubnetId,CIDR:CidrBlock,AZ:AvailabilityZone,Name:Tags[?Key==`Name`]|[0].Value}' \
+    --output table
+```
+
+## 7. Terraform errors about credentials or account ID
 
 Add `skip_credentials_validation`, `skip_requesting_account_id`, and `skip_metadata_api_check` to the
 provider block — see [Terraform Against Floci](#terraform-against-floci).
 
-## 7. `terraform destroy` hangs on subnets or security groups
+## 8. `terraform destroy` hangs on subnets or security groups
 
 After an ASG teardown, subnet and security-group deletions can sit in `Still destroying...` for many
 minutes while Floci finishes terminating the instance containers — the AWS provider keeps retrying
@@ -1262,7 +1376,7 @@ floci aws restart && rm -f terraform.tfstate
 Never interrupt `terraform destroy` with Ctrl-C mid-flight — the provider plugin dies with
 `Plugin did not respond` and leaves state out of sync.
 
-## 8. `terraform destroy` fails on the Auto Scaling Group
+## 9. `terraform destroy` fails on the Auto Scaling Group
 
 ```
 Error: disabling Auto Scaling Group (javaapp-dev-asg) scale-in protections:
