@@ -515,16 +515,15 @@ vpc_id          # vpc-ecb194e7   (looks up tag:Name = javaapp-dev-vpc)
 ```
 
 > **If you already created VPCs by hand** — for instance a `PrimaryVPC` on `192.168.0.0/16` and a
-> `SecondaryVPC` on `172.32.0.0/16` while experimenting — note that `vpc_id` finds **only** the VPC
-> tagged `javaapp-dev-vpc`. Those extra VPCs are not wired into anything and their CIDRs may collide
-> with this project's range. List what exists and delete the strays (a VPC only deletes once its
-> subnets and gateways are gone):
+> `SecondaryVPC` on `172.32.0.0/16` while experimenting — they do not interfere with this project.
+> `vpc_id` resolves **only** the VPC tagged `javaapp-dev-vpc`, so every subnet, gateway and instance
+> below lands in that one VPC and the others are simply never referenced. Leave them as they are;
+> this guide never deletes resources it did not create. Use the listing below to confirm which VPC
+> the project is using:
 >
 > ```bash
 > aws ec2 describe-vpcs \
 >     --query 'Vpcs[].{VPC:VpcId,CIDR:CidrBlock,Name:Tags[?Key==`Name`]|[0].Value}' --output table
->
-> aws ec2 delete-vpc --vpc-id vpc-ddc968f8       # e.g. the unused SecondaryVPC
 > ```
 
 ### 2. Subnet Configuration
@@ -1338,9 +1337,8 @@ docker exec -it floci-ec2-$INSTANCE_ID bash
 | Error | Cause | Fix |
 |---|---|---|
 | `InvalidSubnet.Range: The CIDR '192.168.1.0/24' is invalid` | The subnet CIDR is not inside the VPC's CIDR — usually a subnet aimed at the wrong VPC (e.g. a `172.32.0.0/16` VPC) | Pass the right `--vpc-id`, or carve the CIDR from that VPC's range |
-| `ValidationError: ... subnets are not in the same VPC` (ALB) | The two public subnets were created in different VPCs | `describe-subnets` grouped by `VpcId`, delete the stray, re-create it with the correct `--vpc-id` |
+| `ValidationError: ... subnets are not in the same VPC` (ALB) | The two public subnets were created in different VPCs | `describe-subnets` grouped by `VpcId`, then create a second subnet in the correct VPC and register that one with the ALB |
 | `not found: vpc javaapp-dev-vpc` from `vpc_id` | The VPC exists but is tagged something else (`PrimaryVPC`, `SecondaryVPC`, …) | Re-tag it: `aws ec2 create-tags --resources vpc-xxx --tags Key=Name,Value=${NAME_PREFIX}-vpc` |
-| `DependencyViolation` on `delete-vpc` | Subnets, IGWs or NAT gateways still attached | Delete children first — subnets, detach/delete IGW, delete NAT gateway |
 
 Which subnet sits in which VPC, in one command:
 
