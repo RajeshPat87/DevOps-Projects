@@ -2,7 +2,7 @@
 
 # ALB Security Group
 resource "aws_security_group" "alb" {
-  name        = "${var.environment}-alb-sg"
+  name        = "${var.name_prefix}-alb-sg"
   description = "Security group for application load balancer"
   vpc_id      = var.vpc_id
 
@@ -27,15 +27,14 @@ resource "aws_security_group" "alb" {
     cidr_blocks = ["0.0.0.0/0"]
   }
 
-  tags = {
-    Name        = "${var.environment}-alb-sg"
-    Environment = var.environment
-  }
+  tags = merge(var.tags, {
+    Name = "${var.name_prefix}-alb-sg"
+  })
 }
 
 # Application Security Group
 resource "aws_security_group" "app" {
-  name        = "${var.environment}-app-sg"
+  name        = "${var.name_prefix}-app-sg"
   description = "Security group for application servers"
   vpc_id      = var.vpc_id
 
@@ -60,15 +59,14 @@ resource "aws_security_group" "app" {
     cidr_blocks = ["0.0.0.0/0"]
   }
 
-  tags = {
-    Name        = "${var.environment}-app-sg"
-    Environment = var.environment
-  }
+  tags = merge(var.tags, {
+    Name = "${var.name_prefix}-app-sg"
+  })
 }
 
 # Database Security Group
 resource "aws_security_group" "db" {
-  name        = "${var.environment}-db-sg"
+  name        = "${var.name_prefix}-db-sg"
   description = "Security group for database"
   vpc_id      = var.vpc_id
 
@@ -86,15 +84,14 @@ resource "aws_security_group" "db" {
     cidr_blocks = ["0.0.0.0/0"]
   }
 
-  tags = {
-    Name        = "${var.environment}-db-sg"
-    Environment = var.environment
-  }
+  tags = merge(var.tags, {
+    Name = "${var.name_prefix}-db-sg"
+  })
 }
 
 # Bastion Host Security Group
 resource "aws_security_group" "bastion" {
-  name        = "${var.environment}-bastion-sg"
+  name        = "${var.name_prefix}-bastion-sg"
   description = "Security group for bastion host"
   vpc_id      = var.vpc_id
 
@@ -112,8 +109,7 @@ resource "aws_security_group" "bastion" {
     cidr_blocks = ["0.0.0.0/0"]
   }
 
-  tags = {
-    Name        = "${var.environment}-bastion-sg"
-    Environment = var.environment
-  }
+  tags = merge(var.tags, {
+    Name = "${var.name_prefix}-bastion-sg"
+  })
 } 

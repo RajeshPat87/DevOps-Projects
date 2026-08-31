@@ -2,18 +2,17 @@
 
 # CloudWatch Log Group for application logs
 resource "aws_cloudwatch_log_group" "application" {
-  name              = "/aws/ec2/${var.environment}-application"
+  name              = "/aws/ec2/${var.name_prefix}-application"
   retention_in_days = 14
 
-  tags = {
-    Name        = "${var.environment}-application-logs"
-    Environment = var.environment
-  }
+  tags = merge(var.tags, {
+    Name = "${var.name_prefix}-app-logs"
+  })
 }
 
 # RDS CloudWatch Alarms
 resource "aws_cloudwatch_metric_alarm" "rds_cpu" {
-  alarm_name          = "${var.environment}-rds-high-cpu"
+  alarm_name          = "${var.name_prefix}-rds-high-cpu"
   comparison_operator = "GreaterThanThreshold"
   evaluation_periods  = "2"
   metric_name         = "CPUUtilization"
@@ -28,14 +27,13 @@ resource "aws_cloudwatch_metric_alarm" "rds_cpu" {
     DBInstanceIdentifier = var.rds_instance_id
   }
 
-  tags = {
-    Name        = "${var.environment}-rds-cpu-alarm"
-    Environment = var.environment
-  }
+  tags = merge(var.tags, {
+    Name = "${var.name_prefix}-rds-high-cpu"
+  })
 }
 
 resource "aws_cloudwatch_metric_alarm" "rds_memory" {
-  alarm_name          = "${var.environment}-rds-low-memory"
+  alarm_name          = "${var.name_prefix}-rds-low-memory"
   comparison_operator = "LessThanThreshold"
   evaluation_periods  = "2"
   metric_name         = "FreeableMemory"
@@ -50,15 +48,14 @@ resource "aws_cloudwatch_metric_alarm" "rds_memory" {
     DBInstanceIdentifier = var.rds_instance_id
   }
 
-  tags = {
-    Name        = "${var.environment}-rds-memory-alarm"
-    Environment = var.environment
-  }
+  tags = merge(var.tags, {
+    Name = "${var.name_prefix}-rds-low-memory"
+  })
 }
 
 # Auto Scaling Group CloudWatch Alarms
 resource "aws_cloudwatch_metric_alarm" "asg_cpu" {
-  alarm_name          = "${var.environment}-asg-high-cpu"
+  alarm_name          = "${var.name_prefix}-asg-high-cpu"
   comparison_operator = "GreaterThanThreshold"
   evaluation_periods  = "2"
   metric_name         = "CPUUtilization"
@@ -73,8 +70,7 @@ resource "aws_cloudwatch_metric_alarm" "asg_cpu" {
     AutoScalingGroupName = var.asg_name
   }
 
-  tags = {
-    Name        = "${var.environment}-asg-cpu-alarm"
-    Environment = var.environment
-  }
+  tags = merge(var.tags, {
+    Name = "${var.name_prefix}-asg-high-cpu"
+  })
 }

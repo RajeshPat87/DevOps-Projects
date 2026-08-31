@@ -1,3 +1,14 @@
+variable "project_name" {
+  description = "Project identifier used as the first segment of every resource name"
+  type        = string
+  default     = "javaapp"
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{1,20}$", var.project_name))
+    error_message = "project_name must be lowercase alphanumeric with hyphens, 2-21 characters."
+  }
+}
+
 variable "aws_region" {
   description = "AWS region to deploy resources"
   type        = string
@@ -5,9 +16,20 @@ variable "aws_region" {
 }
 
 variable "environment" {
-  description = "Environment name (e.g., dev, prod)"
+  description = "Environment name: second segment of every resource name (dev, stage, prod)"
   type        = string
   default     = "dev"
+
+  validation {
+    condition     = contains(["dev", "stage", "prod"], var.environment)
+    error_message = "environment must be one of: dev, stage, prod."
+  }
+}
+
+variable "extra_tags" {
+  description = "Additional tags merged into the standard tag set on every resource"
+  type        = map(string)
+  default     = {}
 }
 
 variable "vpc_cidr" {
@@ -85,4 +107,9 @@ variable "allowed_ssh_cidr_blocks" {
   description = "List of CIDR blocks allowed to SSH to bastion host"
   type        = list(string)
   default     = ["0.0.0.0/0"]
-} 
+}
+variable "alb_port" {
+  description = "Port the load balancer is reachable on (80 on AWS, 4566 through the Floci edge)"
+  type        = number
+  default     = 80
+}

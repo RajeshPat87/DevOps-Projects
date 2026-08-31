@@ -1,8 +1,14 @@
 # ALB Module
 
-variable "environment" {
-  description = "Environment name"
+variable "name_prefix" {
+  description = "Naming prefix for all resources: <project>-<environment>"
   type        = string
+}
+
+variable "tags" {
+  description = "Tags applied to every resource in this module"
+  type        = map(string)
+  default     = {}
 }
 
 variable "vpc_id" {
@@ -15,17 +21,7 @@ variable "public_subnets" {
   type        = list(string)
 }
 
-output "alb_arn" {
-  description = "ALB ARN"
-  value       = aws_lb.main.arn
-}
-
-output "alb_dns_name" {
-  description = "ALB DNS name"
-  value       = aws_lb.main.dns_name
-}
-
-output "target_group_arn" {
-  description = "Target group ARN"
-  value       = aws_lb_target_group.main.arn
+variable "security_group_ids" {
+  description = "Security group IDs for the ALB (from the security module)"
+  type        = list(string)
 }
