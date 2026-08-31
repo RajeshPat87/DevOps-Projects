@@ -1,0 +1,11 @@
+# Never commit these — see the Security section in README.md
+*.pem
+terraform.tfstate
+terraform.tfstate.*
+terraform.tfvars
+.terraform/
+.terraform.lock.hcl
+crash.log
+
+# Build output
+Java-Login-App/target/

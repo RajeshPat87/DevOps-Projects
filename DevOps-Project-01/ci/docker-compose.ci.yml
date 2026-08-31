@@ -1,0 +1,49 @@
+# Local CI toolchain — replaces the SaaS accounts the project used to require.
+#
+#   SonarCloud  -> SonarQube Community  http://localhost:9000  (admin/admin)
+#   JFrog Cloud -> Sonatype Nexus 3     http://localhost:8081
+#
+#   docker compose -f ci/docker-compose.ci.yml up -d
+#
+# Neither needs an account, a licence, or an internet-facing endpoint.
+
+name: javaapp-ci
+
+services:
+  sonarqube:
+    image: sonarqube:10-community
+    container_name: javaapp-sonarqube
+    ports:
+      - "9000:9000"
+    environment:
+      SONAR_ES_BOOTSTRAP_CHECKS_DISABLE: "true"
+    volumes:
+      - sonarqube_data:/opt/sonarqube/data
+      - sonarqube_logs:/opt/sonarqube/logs
+      - sonarqube_extensions:/opt/sonarqube/extensions
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9000/api/system/status | grep -q UP"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+
+  nexus:
+    image: sonatype/nexus3:3.70.1
+    container_name: javaapp-nexus
+    ports:
+      - "8081:8081"
+    volumes:
+      - nexus_data:/nexus-data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8081/service/rest/v1/status || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 30
+      start_period: 90s
+
+volumes:
+  sonarqube_data:
+  sonarqube_logs:
+  sonarqube_extensions:
+  nexus_data:
